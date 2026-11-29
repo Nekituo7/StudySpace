@@ -214,6 +214,51 @@ dialog{width:min(460px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflo
 .file-selection-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .notification-card > .button-row { margin-top: 12px; }
 
+/* The head script selects the fragment before the browser paints. */
+html[data-theme]:not([data-workspace-ready]) .workspace-grid { display: none; }
+html[data-initial-section]:not([data-workspace-ready]) .workspace-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-initial-section]:not([data-workspace-ready]) .workspace-grid > :is(.main-column, .side-column) {
+  display: contents;
+}
+html[data-initial-section]:not([data-workspace-ready]) [data-workspace-section] { display: none; }
+html[data-initial-section="students"]:not([data-workspace-ready]) [data-workspace-section="students"],
+html[data-initial-section="schedule"]:not([data-workspace-ready]) [data-workspace-section="schedule"],
+html[data-initial-section="homework"]:not([data-workspace-ready]) [data-workspace-section="homework"],
+html[data-initial-section="tests"]:not([data-workspace-ready]) [data-workspace-section="tests"],
+html[data-initial-section="student-settings"]:not([data-workspace-ready]) [data-workspace-section="student-settings"] {
+  display: block;
+}
+html:not([data-workspace-ready]):is(
+  [data-initial-section="students"]:has([data-workspace-section="students"]),
+  [data-initial-section="schedule"]:has([data-workspace-section="schedule"]),
+  [data-initial-section="homework"]:has([data-workspace-section="homework"]),
+  [data-initial-section="tests"]:has([data-workspace-section="tests"]),
+  [data-initial-section="student-settings"]:has([data-workspace-section="student-settings"])
+) .workspace-grid { display: grid; }
+html:not([data-workspace-ready]):is(
+  [data-initial-section="students"]:has([data-workspace-section="students"]),
+  [data-initial-section="schedule"]:has([data-workspace-section="schedule"]),
+  [data-initial-section="homework"]:has([data-workspace-section="homework"]),
+  [data-initial-section="tests"]:has([data-workspace-section="tests"]),
+  [data-initial-section="student-settings"]:has([data-workspace-section="student-settings"])
+) main :is(.hero, .metric-grid, .quote-card, .tip-card, .overview-agenda) { display: none; }
+@media (min-width: 1021px) {
+  html[data-initial-section="tests"]:not([data-workspace-ready]) .workspace-grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(300px, .85fr);
+    align-items: start;
+    gap: 26px;
+  }
+  html[data-initial-section="tests"]:not([data-workspace-ready]) #progress {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+    position: sticky;
+    top: 24px;
+  }
+}
+
 @media (max-width: 600px) {
   .test-card { grid-template-columns: auto minmax(0, 1fr); }
   .test-card > .button, .test-card > form { grid-column: 2; justify-self: start; }

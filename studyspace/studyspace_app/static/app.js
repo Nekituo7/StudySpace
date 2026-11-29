@@ -50,20 +50,18 @@ function anchorTarget() {
 function selectSection(target) {
   const workspace = document.querySelector(".workspace-grid");
   if (!workspace) return;
-  const sections = [...workspace.querySelectorAll("#homework, #tests, #schedule, #progress, #student-settings, #students, #add-student")];
-  let selected = sections.find(section => section === target || section.contains(target));
-  if (selected?.id === "add-student") selected = document.getElementById("students");
-  if (selected?.id === "progress") selected = document.getElementById("tests");
+  const sections = workspace.querySelectorAll("[data-workspace-section]");
+  const selected = target?.closest("[data-workspace-section]")?.dataset.workspaceSection;
   workspace.classList.add("tabbed-workspace");
-  workspace.classList.toggle("learning-results", selected?.id === "tests");
+  workspace.classList.toggle("learning-results", selected === "tests");
   sections.forEach(section => {
-    section.hidden = section !== selected && !(selected?.id === "students" && section.id === "add-student") && !(selected?.id === "tests" && section.id === "progress");
+    section.hidden = section.dataset.workspaceSection !== selected;
   });
   document.querySelectorAll(".hero, .metric-grid, .quote-card, .tip-card, .overview-agenda").forEach(el => { el.hidden = !!selected; });
   workspace.hidden = !selected;
   document.querySelectorAll(".side-nav a").forEach(link => {
     const samePage = link.pathname === location.pathname;
-    const active = samePage && (selected ? link.hash === "#" + selected.id : !link.hash);
+    const active = samePage && (selected ? link.hash === "#" + selected : !link.hash);
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -72,7 +70,7 @@ function selectSection(target) {
   const heading = document.querySelector(".topbar-title");
   if (heading) {
     heading.dataset.originalTitle ||= heading.textContent;
-    heading.textContent = titles[selected?.id] || heading.dataset.originalTitle;
+    heading.textContent = titles[selected] || heading.dataset.originalTitle;
   }
 }
 
@@ -534,6 +532,7 @@ function validateUploadSizes(form) {
 
 let disposePage = initializePage();
 revealAnchor();
+document.documentElement.dataset.workspaceReady = "";
 
 const shell = document.getElementById("page-shell");
 let renderedUrl = new URL(location.href);

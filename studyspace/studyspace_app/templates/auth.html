@@ -1,0 +1,19 @@
+{% extends 'base.html' %}{% from 'macros.html' import icon, csrf, credentials, password with context %}
+{% block title %}{{ 'Создать кабинет' if setup else 'Вход' }}{% endblock %}
+{% block content %}
+<div class="auth-layout">
+  <section class="auth-story"><span class="pill light">МЕСТО, ГДЕ ПОЛУЧАЕТСЯ</span><h1>Знания ближе —<br>возможностей <em>больше!</em></h1><p>Занятия, задания и маленькие победы.<br>Соберите свою историю обучения в StudySpace.</p>
+    <div class="study-art" aria-hidden="true"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="floating-tag tag-english">Hello, world! <span>✦</span></span><span class="floating-tag tag-chinese">你好，世界</span><div class="art-book"><span>Aa</span><span>文</span></div><span class="art-spark spark-one">✦</span><span class="art-spark spark-two">✧</span><div class="art-caption">Новый день — новое открытие</div></div>
+    <div class="story-bottom"><span>{{ icon('book') }}Учитесь в своём ритме</span><span>{{ icon('chart') }}Замечайте прогресс</span></div>
+  </section>
+  <section class="auth-panel"><span class="eyebrow">{{ 'НАЧНЁМ С ЗНАКОМСТВА' if setup else 'СНОВА ВМЕСТЕ' }}</span><h2>{{ 'Ваше пространство начинается здесь' if setup else 'Рады вас видеть' }}<span class="purple">!</span></h2><p class="muted">{{ 'Создайте аккаунт преподавателя, чтобы пригласить учеников и начать занятия.' if setup else 'Войдите, чтобы продолжить свою историю обучения.' }}</p>
+    {% if login_error %}<div class="notice error" role="alert">{{ login_error }}</div>{% endif %}
+    <form method="post" class="auth-form">{{ csrf() }}
+    {% if setup %}{{ credentials() }}{% if token_required %}<div class="field"><label for="setup-token">Ключ первичной настройки</label><input id="setup-token" name="setup_token" type="password" autocomplete="off" required><small>Ключ задаётся владельцем сервера в STUDYSPACE_SETUP_TOKEN.</small></div>{% endif %}
+    {% else %}<div class="field"><label for="login">Логин</label><input id="login" name="login" value="{{ login_value|default('') }}" maxlength="64" autocomplete="username" placeholder="Ваш логин" required autofocus></div><div class="password-label-row"><span>Пароль</span><button type="button" id="open-recovery" class="recovery-button" aria-haspopup="dialog">Забыли пароль?</button></div>{{ password(label='Пароль',autocomplete='current-password',minimum=1) }}{% endif %}
+    <button class="button full" type="submit">{{ 'Создать пространство' if setup else 'Войти в кабинет' }}</button></form>
+    {% if not setup %}<dialog id="recovery-dialog" aria-labelledby="recovery-title"><div class="recovery-heading"><h2 id="recovery-title">Восстановить доступ</h2><button type="button" class="icon-button" id="close-recovery" aria-label="Закрыть">{{ icon('close') }}</button></div><p class="muted">Введите логин ученика. Преподаватель получит запрос и поможет установить новый пароль.</p><form method="post" action="{{ url_for('web.forgot_password') }}" class="form-body">{{ csrf() }}<div class="field"><label for="reset-login">Логин ученика</label><input id="reset-login" name="login" maxlength="64" autocomplete="username" required></div><button class="button full">Отправить запрос преподавателю</button></form></dialog>{% endif %}
+    <div class="auth-help">{{ icon('lock') }}<p>{{ 'Первичная настройка выполняется один раз. Сохраните логин и пароль в надёжном месте.' if setup else 'Нет аккаунта? Обратитесь к своему преподавателю.' }}</p></div>
+  </section>
+</div>
+{% endblock %}

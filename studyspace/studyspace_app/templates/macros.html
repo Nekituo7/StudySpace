@@ -1,0 +1,29 @@
+{% macro csrf() -%}<input type="hidden" name="csrf" value="{{ session.csrf }}">{%- endmacro %}
+{% macro icon(name, cls='') -%}<svg class="icon {{ cls }}" width="22" height="22" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#{{ name }}"></use></svg>{%- endmacro %}
+{% macro password(id='password', name='password', label='Пароль', autocomplete='new-password', minimum=6) %}
+<div class="field"><label for="{{ id }}">{{ label }}</label><div class="password-field"><input id="{{ id }}" name="{{ name }}" type="password" minlength="{{ minimum }}" maxlength="128" autocomplete="{{ autocomplete }}" {% if autocomplete == 'new-password' %}pattern="(?=.*[A-Za-z])(?=.*[0-9]).{6,128}" aria-describedby="{{ id }}-hint"{% endif %} required><button class="password-toggle" type="button" aria-label="Показать пароль" aria-controls="{{ id }}" aria-pressed="false">{{ icon('eye') }}</button></div>{% if autocomplete == 'new-password' %}<small id="{{ id }}-hint">Минимум 6 символов. Пароль должен содержать английские буквы и цифры.</small>{% endif %}</div>
+{% endmacro %}
+{% macro credentials() %}
+<div class="field"><label for="new-name">Имя</label><input id="new-name" name="name" maxlength="80" autocomplete="off" placeholder="Например, Анна Иванова" required></div>
+<div class="field"><label for="new-login">Логин</label><input id="new-login" name="login" minlength="3" maxlength="64" pattern="[A-Za-z0-9_.@+\-]{3,64}" autocomplete="off" placeholder="anna.ivanova" aria-describedby="login-hint" required><small id="login-hint">Латинские буквы, цифры и символы _.@+-</small></div>
+{{ password(label='Пароль · от 6 символов') }}
+{% endmacro %}
+{% macro empty(title, body, glyph='book') %}<div class="empty-state"><span class="empty-icon">{{ icon(glyph) }}</span><h3>{{ title }}</h3><p>{{ body }}</p></div>{% endmacro %}
+{% macro lesson(item, show_student=False, editable=False) %}
+<div class="lesson-row"><div class="time-box">{{ item.time }}<small>{{ item.day|date_ru }}</small></div><div><h3>{{ item.title }}</h3>{% if show_student %}<a class="text-link" href="{{ url_for('web.teacher_student', sid=item.student) }}#schedule">{{ item.name }}</a>{% else %}<span class="muted">{{ 'Отменено' if item.status == 'cancelled' else 'Индивидуальное занятие' }}</span>{% endif %}{% if item.meeting_url and item.status != 'cancelled' %}<p class="lesson-meeting"><a href="{{ item.meeting_url }}" target="_blank" rel="noopener noreferrer">Подключиться к занятию</a></p>{% endif %}</div></div>
+{% if editable %}<details class="lesson-editor"><summary>{{ 'Восстановить / перенести' if item.status == 'cancelled' else 'Изменить занятие' }}</summary><form class="form-body" method="post" action="{{ url_for('features.edit_lesson',lid=item.id,action='update') }}">{{ csrf() }}<div class="field"><label for="edit-title-{{ item.id }}">Тема</label><input id="edit-title-{{ item.id }}" name="title" value="{{ item.title }}" maxlength="160" required></div><div class="field"><label for="edit-day-{{ item.id }}">Дата</label><input id="edit-day-{{ item.id }}" name="day" type="date" value="{{ item.day }}" required></div><div class="field"><label for="edit-time-{{ item.id }}">Время</label><input id="edit-time-{{ item.id }}" name="time" type="time" value="{{ item.time }}" required></div><div class="field"><label for="edit-meeting-{{ item.id }}">Ссылка на конференцию</label><input id="edit-meeting-{{ item.id }}" name="meeting_url" type="url" maxlength="2048" value="{{ item.meeting_url }}" placeholder="https://"></div><button class="button secondary">Сохранить одно занятие</button></form>{% if item.status != 'cancelled' %}<form class="cancel-form" method="post" action="{{ url_for('features.edit_lesson',lid=item.id,action='cancel') }}" data-confirm="Отменить это занятие? Оно останется в архиве.">{{ csrf() }}<button class="button secondary danger">Отменить занятие</button></form>{% endif %}</details>{% endif %}
+{% endmacro %}
+{% macro deadline_editor(sid, kind, item) %}
+<details class="deadline-editor">
+  <summary>Изменить срок сдачи</summary>
+  <form class="form-body" method="post" action="{{ url_for('web.edit_deadline',sid=sid,kind=kind,item_id=item.id) }}">
+    {{ csrf() }}
+    <div class="field">
+      <label for="deadline-{{ kind }}-{{ item.id }}">Срок сдачи</label>
+      <input id="deadline-{{ kind }}-{{ item.id }}" type="date" name="due" value="{{ item.due or '' }}">
+      <small>Оставьте поле пустым, чтобы снять срок.</small>
+    </div>
+    <button class="button secondary">Сохранить срок</button>
+  </form>
+</details>
+{% endmacro %}

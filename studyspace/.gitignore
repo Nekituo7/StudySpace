@@ -1,0 +1,9 @@
+.venv/
+.venv-local/
+__pycache__/
+*.py[cod]
+data/
+.env
+.env.*
+.preview-data/
+*.log

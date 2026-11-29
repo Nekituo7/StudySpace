@@ -1,0 +1,27 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "StudySpace: запуск",
+      "type": "shell",
+      "command": "& '${workspaceFolder}/studyspace/.venv-local/Scripts/python.exe' '${workspaceFolder}/studyspace/app.py'",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "StudySpace: демо без личных данных",
+      "type": "shell",
+      "command": "& '${workspaceFolder}/studyspace/.venv-local/Scripts/python.exe' '${workspaceFolder}/studyspace/tools/demo.py'",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "StudySpace: тесты",
+      "type": "shell",
+      "command": "& '${workspaceFolder}/studyspace/.venv-local/Scripts/python.exe' -m unittest discover -s tests -v",
+      "options": {"cwd": "${workspaceFolder}/studyspace"},
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

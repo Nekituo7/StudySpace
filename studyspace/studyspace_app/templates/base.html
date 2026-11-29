@@ -1,0 +1,29 @@
+{% from 'macros.html' import icon, csrf with context %}
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="description" content="StudySpace — личное пространство для занятий, домашних заданий и прогресса."><title>{% block title %}Кабинет{% endblock %} · StudySpace</title><link rel="icon" href="{{ url_for('static',filename='favicon.svg') }}" type="image/svg+xml"><link rel="stylesheet" href="{{ url_for('static',filename='app.css',v='20261129g') }}"><script defer src="{{ url_for('static',filename='app.js',v='20261129e') }}"></script></head>
+<body class="{% if not u %}guest{% endif %}">
+<a class="skip-link" href="#main">К содержимому</a>
+{% if u %}
+<aside class="sidebar" aria-label="Боковая панель">
+  <a class="brand" href="{{ url_for('web.home') }}"><span class="brand-mark">{{ icon('spark') }}</span>StudySpace</a>
+  <span class="sidebar-label">ПРОСТРАНСТВО ЗНАНИЙ</span>
+  {% set dash = url_for('web.teacher_student',sid=s.id) if s is defined and u.role == 'teacher' else url_for('web.home') %}
+  <button type="button" class="menu-toggle button secondary" aria-expanded="false" aria-controls="main-nav">{{ icon('grid') }}<span>Меню</span></button><nav id="main-nav" class="side-nav" aria-label="Основная навигация">
+    <a class="{% if page|default('') == 'home' or (page|default('') == 'dashboard' and u.role == 'student') %}active{% endif %}" href="{{ url_for('web.home') }}">{{ icon('grid') }}Обзор</a>
+    {% if u.role == 'teacher' %}<a href="{{ url_for('web.home') }}#students">{{ icon('users') }}Мои ученики</a>{% endif %}
+    <a href="{{ dash }}#schedule">{{ icon('calendar') }}Расписание</a>
+    {% if u.role == 'teacher' %}<a class="{% if page|default('') == 'library' %}active{% endif %}" href="{{ url_for('features.library') }}">{{ icon('book') }}Библиотека</a>{% endif %}
+    <a class="{% if page|default('') == 'notifications' %}active{% endif %}" href="{{ url_for('features.notifications') }}">{{ icon('calendar') }}Напоминания <span class="count-badge">{{ notification_count }}</span></a>
+    {% if u.role == 'student' or s is defined %}<a href="{{ dash }}#homework">{{ icon('book') }}Задания</a><a href="{{ dash }}#tests">{{ icon('chart') }}Тесты и прогресс</a>{% endif %}{% if s is defined and u.role == 'teacher' %}<a href="{{ dash }}#student-settings">{{ icon('settings') }}Доступ ученика</a>{% endif %}
+  </nav>
+  <div class="sidebar-note"><span class="mini-spark">✦</span><h3>Маленькие шаги —<br>большие открытия</h3><p>Всё для ваших занятий — в одном пространстве.</p><span class="language-tag">English <span>·</span> 中文</span></div>
+  <div class="sidebar-bottom"><button type="button" class="theme-toggle icon-button" aria-label="Включить тёмную тему" title="Переключить тему">◐ <span>Тема оформления</span></button><a class="account-link {% if page|default('') == 'account' %}active{% endif %}" href="{{ url_for('web.account') }}">{{ icon('settings') }}Настройки аккаунта</a><div class="user-profile"><span class="avatar avatar-small">{{ u.name[:1]|upper }}</span><div><strong>{{ u.name }}</strong><small>{{ 'Преподаватель' if u.role == 'teacher' else 'Ученик' }}</small></div><form method="post" action="{{ url_for('web.logout') }}">{{ csrf() }}<button class="icon-button" aria-label="Выйти из аккаунта" title="Выйти">{{ icon('logout') }}</button></form></div></div>
+</aside><button class="menu-backdrop" type="button" aria-label="Закрыть меню" hidden></button>
+<div class="app-shell"><header class="topbar"><div><span class="eyebrow">ВАШ ЛИЧНЫЙ КАБИНЕТ</span><span class="topbar-title">{% block topbar %}Обзор пространства{% endblock %}</span></div><div class="topbar-right"><span class="date-label">{{ icon('calendar') }}{{ current_date }}</span><span class="role-pill">{{ 'Преподаватель' if u.role == 'teacher' else 'Ученик' }}</span></div></header>
+{% else %}<header class="guest-header"><a class="brand" href="/"> <span class="brand-mark">{{ icon('spark') }}</span>StudySpace</a><button type="button" class="theme-toggle button secondary" aria-label="Включить тёмную тему">◐ Тема</button></header>{% endif %}
+<main id="main" class="{% if u %}main-content{% else %}guest-content{% endif %}">
+{% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="notices" aria-live="polite">{% for category,message in messages %}<div class="notice {{ category }}">{{ icon('check') }}<span>{{ message }}</span><button class="dismiss-notice icon-button" type="button" aria-label="Закрыть уведомление">{{ icon('close') }}</button></div>{% endfor %}</div>{% endif %}{% endwith %}
+{% block content %}{% endblock %}
+<footer class="page-footer"><span>StudySpace <span class="footer-dot">·</span> Пространство для роста</span><span>{{ icon('lock') }}Личный доступ к занятиям</span></footer>
+</main>{% if u %}</div>{% endif %}
+</body></html>

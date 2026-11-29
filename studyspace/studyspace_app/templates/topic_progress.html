@@ -1,0 +1,12 @@
+<div class="topic-chart">
+  {% for item in topic_stats %}
+    <div class="topic-row">
+      <h3>{{ item.topic }}</h3>
+      {% if item.assigned %}<p>Задания с ответом: {{ item.completed }} из {{ item.assigned }}</p>{% endif %}
+      {% if item.tests %}<p>Пройденные тесты: {{ item.passed }} из {{ item.tests }}</p>{% endif %}
+      {% if item.average is not none %}<p class="muted">Средний балл: {{ item.average }}% · попыток: {{ item.attempts }}</p>{% endif %}
+    </div>
+  {% else %}
+    <p class="muted">Пока нет назначенных заданий и тестов.</p>
+  {% endfor %}
+</div>

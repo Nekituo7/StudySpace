@@ -1,4 +1,6 @@
 **
+!requirements.txt
+!app.py
 !studyspace/
 !studyspace/app.py
 !studyspace/requirements.txt

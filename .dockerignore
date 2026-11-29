@@ -1,0 +1,8 @@
+**
+!studyspace/
+!studyspace/app.py
+!studyspace/requirements.txt
+!studyspace/studyspace_app/
+!studyspace/studyspace_app/**
+**/__pycache__/
+**/*.pyc

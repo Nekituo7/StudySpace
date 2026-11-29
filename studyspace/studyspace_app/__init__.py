@@ -25,6 +25,7 @@ def create_app(config=None):
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("HTTPS_ONLY") == "1",
+        SESSION_REFRESH_EACH_REQUEST=False,
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         SESSION_IDLE_SECONDS=1800,
         SESSION_MAX_SECONDS=28800,
@@ -58,6 +59,10 @@ def create_app(config=None):
     app.register_blueprint(features_bp)
 
     from .validation import grade_color
+    from .uploads import ATTACHMENTS, MAX_FILES, attachment_items
+    app.jinja_env.globals["attachment_accept"] = ",".join(sorted(ATTACHMENTS))
+    app.jinja_env.globals["max_files"] = MAX_FILES
+    app.add_template_filter(attachment_items, "attachment_items")
     app.add_template_filter(grade_color, "grade_color")
 
     @app.template_filter("date_ru")
@@ -70,7 +75,10 @@ def create_app(config=None):
     @app.context_processor
     def common():
         from flask import g
-        return {"u": g.get("user"), "notification_count": len(notification_items()) if g.get("user") else 0,
+        count = g.get("notification_count")
+        if count is None:
+            count = len(notification_items())
+        return {"u": g.get("user"), "notification_count": count,
                 "today": date.today().isoformat(),
                 "current_date": datetime.now().strftime("%d.%m.%Y")}
 

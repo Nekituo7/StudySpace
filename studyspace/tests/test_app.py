@@ -158,6 +158,19 @@ class ClassroomTests(unittest.TestCase):
         self.assertIn("Secure", secure_response.headers.get("Set-Cookie", ""))
         self.assertEqual(secure_response.headers["Strict-Transport-Security"], "max-age=31536000")
 
+    def test_homework_grades_are_whole_numbers_from_two_to_five(self):
+        homework = self.add_homework()
+        self.post(self.anna, f"/submit/{homework['id']}", body="Answer")
+        with self.app.app_context():
+            submission = query("SELECT id FROM submissions", one=True)["id"]
+        path = f"/grade/{submission}"
+        for grade in ("2", "3", "4", "5"):
+            self.assertEqual(self.post(self.teacher, path, grade=grade).status_code, 302)
+        for grade in ("", "1", "6", "2.5", "90%"):
+            self.assertEqual(self.post(self.teacher, path, grade=grade).status_code, 400)
+        with self.app.app_context():
+            self.assertEqual(query("SELECT grade FROM submissions", one=True)["grade"], "5")
+
     def test_fake_upload_is_rejected_and_does_not_persist(self):
         response = self.post(self.teacher, f"/student/{self.anna_id}/add/homework",
                              title="Fake", body="Example", due="", attachment=(io.BytesIO(b"<script>alert(1)</script>"), "fake.pdf"))
@@ -190,6 +203,91 @@ class ClassroomTests(unittest.TestCase):
         self.assertEqual(response.status_code, 206)
         self.assertEqual(response.mimetype, "audio/wav")
         response.close()
+
+    def test_word_attachments_in_library_and_submissions(self):
+        def document(filename="word/document.xml"):
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w") as archive:
+                for name in ("[Content_Types].xml", "_rels/.rels", filename):
+                    archive.writestr(name, "<test/>")
+            stream.seek(0)
+            return stream, "lesson.docx"
+
+        fields = {"kind": "homework", "title": "Reading", "body": "Read the file"}
+        invalid = self.post(self.teacher, "/library", attachment=document("xl/workbook.xml"), **fields)
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(self.post(self.teacher, "/library", attachment=document(), **fields).status_code, 302)
+        with self.app.app_context():
+            material = query("SELECT * FROM materials", one=True)
+        response = self.teacher.get(f"/media/{material['attachment']}")
+        self.assertEqual(response.mimetype, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        response.close()
+        legacy_word_header = bytes.fromhex("d0cf11e0a1b11ae1")
+        homework = self.add_homework((io.BytesIO(legacy_word_header), "reading.doc"))
+        response = self.anna.get(f"/media/{homework['attachment']}")
+        self.assertEqual(response.mimetype, "application/msword")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        response.close()
+        response = self.post(self.anna, f"/submit/{homework['id']}", attachment=document())
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.post(self.teacher, f"/library/{material['id']}/edit", attachment=document(), **fields).status_code, 302)
+
+    def test_multiple_files_are_preserved_and_can_be_removed_individually(self):
+        def files(*names):
+            return [(io.BytesIO(PDF), name) for name in names]
+
+        create = f"/student/{self.anna_id}/add/homework"
+        fields = {"title": "Reading", "body": "Read the files"}
+        rejected = self.post(self.teacher, create, attachment=files("1.pdf", "2.pdf", "3.pdf", "4.pdf"), **fields)
+        self.assertEqual(rejected.status_code, 400)
+        homework = self.add_homework(files("one.pdf", "two.pdf", "three.pdf"))
+        first, second, third = homework["attachment"].split()
+        edit = f"/student/{self.anna_id}/homework/{homework['id']}/edit"
+        self.assertIn("two.pdf", self.teacher.get(edit).get_data(as_text=True))
+        self.assertEqual(self.post(self.teacher, edit, **fields).status_code, 302)
+        self.assertIn("three.pdf", self.teacher.get(edit).get_data(as_text=True))
+        self.assertEqual(self.post(self.teacher, edit, attachment=files("extra.pdf"), **fields).status_code, 400)
+        self.assertEqual(self.post(self.teacher, edit, attachment=files("extra.pdf"), remove_attachment=second, **fields).status_code, 302)
+        page = self.anna.get("/").get_data(as_text=True)
+        self.assertIn("extra.pdf", page)
+        self.assertNotIn("two.pdf", page)
+        self.assertEqual(self.anna.get(f"/media/{second}").status_code, 404)
+        with self.anna.get(f"/media/{third}") as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("three.pdf", response.headers["Content-Disposition"])
+        self.assertEqual(self.boris.get(f"/media/{first}").status_code, 404)
+        submit = f"/submit/{homework['id']}"
+        audio = (io.BytesIO(b"RIFF\x00\x00\x00\x00WAVE"), "voice.wav")
+        self.assertEqual(self.post(self.anna, submit, attachment=files("1.pdf", "2.pdf", "3.pdf"), audio=audio).status_code, 400)
+        self.assertEqual(self.post(self.anna, submit, attachment=files("answer1.pdf", "answer2.pdf", "answer3.pdf")).status_code, 302)
+        self.assertIn("answer3.pdf", self.teacher.get(f"/student/{self.anna_id}").get_data(as_text=True))
+
+    def test_student_account_edit_and_delete(self):
+        edit = f"/student/{self.anna_id}/edit"
+        delete = f"/student/{self.anna_id}/delete"
+        home = self.teacher.get("/").get_data(as_text=True)
+        self.assertIn(f'href="{edit}"', home)
+        self.assertIn(f'href="{delete}"', home)
+        self.assertNotIn('class="sidebar-note"', home)
+        homework = self.add_homework((io.BytesIO(PDF), "shared.pdf"))
+        answer = self.post(self.anna, f"/submit/{homework['id']}", attachment=(io.BytesIO(PDF), "answer.pdf"))
+        self.assertEqual(answer.status_code, 302)
+        self.assertEqual(self.post(self.teacher, f"/library/save/homework/{homework['id']}").status_code, 302)
+        self.assertEqual(self.post(self.anna, delete).status_code, 403)
+        self.assertEqual(self.teacher.get(edit).status_code, 200)
+        self.assertEqual(self.post(self.teacher, edit, name="Updated", login="boris").status_code, 400)
+        self.assertEqual(self.post(self.teacher, edit, name="Updated", login="updated").status_code, 302)
+        updated_client = self.login("updated")
+        self.assertEqual(self.teacher.get(delete).status_code, 200)
+        self.assertEqual(self.post(self.teacher, delete).status_code, 302)
+        self.assertEqual(self.teacher.get(edit).status_code, 404)
+        self.assertTrue(updated_client.get("/").location.endswith("/login"))
+        with self.app.app_context():
+            self.assertFalse(query("SELECT id FROM homework WHERE student=?", (self.anna_id,)))
+            self.assertFalse(query("SELECT id FROM submissions WHERE student=?", (self.anna_id,)))
+            self.assertFalse(query("SELECT token FROM auth_sessions WHERE user_id=?", (self.anna_id,)))
+        self.assertEqual([file.name for file in (Path(self.folder.name) / "uploads").iterdir()], [homework["attachment"]])
 
     def test_form_validation(self):
         for fields in ({"title": " ", "day": "2027-01-01", "time": "15:30"},

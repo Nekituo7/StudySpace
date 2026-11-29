@@ -140,6 +140,7 @@ def init_app(app):
                 connection.execute("PRAGMA user_version=3")
         with connection:
             connection.execute("CREATE TABLE IF NOT EXISTS password_reset_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,student INTEGER NOT NULL UNIQUE)")
+            connection.execute("CREATE TABLE IF NOT EXISTS attachment_names(name TEXT PRIMARY KEY, original TEXT NOT NULL)")
         if connection.execute("PRAGMA user_version").fetchone()[0] < 4:
             folder = app.config["DATA_DIR"] / "backups"
             folder.mkdir(exist_ok=True, mode=0o700)
@@ -179,7 +180,7 @@ def init_app(app):
     @app.before_request
     def backup_before_changes():
         from flask import request
-        if app.testing or not app.config.get("AUTO_BACKUP") or request.endpoint == "static":
+        if app.testing or not app.config.get("AUTO_BACKUP") or request.endpoint in {"static", "features.notification_updates"}:
             return
         BACKUP_LOCK.acquire()
         g.backup_locked = True

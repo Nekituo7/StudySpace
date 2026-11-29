@@ -1,5 +1,16 @@
 {% macro csrf() -%}<input type="hidden" name="csrf" value="{{ session.csrf }}">{%- endmacro %}
 {% macro icon(name, cls='') -%}<svg class="icon {{ cls }}" width="22" height="22" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#{{ name }}"></use></svg>{%- endmacro %}
+{% macro attachment_list(value, editable=false) %}
+{% set files = value|attachment_items %}
+{% if files %}
+  <ul class="attachment-list">
+  {% for key, label in files %}
+    <li><a class="file-link" href="{{ url_for('web.media', name=key) }}" target="_blank" rel="noopener noreferrer">{{ icon('paperclip') }}<span>{{ label }}</span></a>
+    {% if editable %}<label class="attachment-remove"><input type="checkbox" name="remove_attachment" value="{{ key }}" aria-label="Убрать {{ label }}"> Убрать</label>{% endif %}</li>
+  {% endfor %}
+  </ul>
+{% endif %}
+{% endmacro %}
 {% macro password(id='password', name='password', label='Пароль', autocomplete='new-password', minimum=6) %}
 <div class="field"><label for="{{ id }}">{{ label }}</label><div class="password-field"><input id="{{ id }}" name="{{ name }}" type="password" minlength="{{ minimum }}" maxlength="128" autocomplete="{{ autocomplete }}" {% if autocomplete == 'new-password' %}pattern="(?=.*[A-Za-z])(?=.*[0-9]).{6,128}" aria-describedby="{{ id }}-hint"{% endif %} required><button class="password-toggle" type="button" aria-label="Показать пароль" aria-controls="{{ id }}" aria-pressed="false">{{ icon('eye') }}</button></div>{% if autocomplete == 'new-password' %}<small id="{{ id }}-hint">Минимум 6 символов. Пароль должен содержать английские буквы и цифры.</small>{% endif %}</div>
 {% endmacro %}

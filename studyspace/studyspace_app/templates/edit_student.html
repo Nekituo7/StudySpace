@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% from 'macros.html' import csrf with context %}
+{% block title %}{{ 'Удаление ученика' if deleting else 'Редактирование ученика' }}{% endblock %}
+{% block topbar %}{{ self.title() }}{% endblock %}
+{% block content %}
+<section class="panel narrow-content">
+  <h1>{{ 'Удалить ученика?' if deleting else 'Изменить данные ученика' }}</h1>
+  {% if deleting %}
+  <form class="form-body" method="post">
+    {{ csrf() }}
+    <p>Аккаунт «{{ s.name }}» и его занятия, задания, ответы и результаты будут удалены.</p>
+    <div class="button-row">
+      <a class="button secondary" href="{{ url_for('web.home', _anchor='students') }}">Отмена</a>
+      <button class="button secondary danger">Удалить ученика</button>
+    </div>
+  </form>
+  {% else %}
+  <form class="form-body" method="post">
+    {{ csrf() }}
+    <div class="field"><label for="student-name">Имя</label><input id="student-name" name="name" value="{{ s.name }}" maxlength="80" required></div>
+    <div class="field"><label for="student-login">Логин</label><input id="student-login" name="login" value="{{ s.login }}" minlength="3" maxlength="64" required></div>
+    <div class="button-row">
+      <button class="button">Сохранить</button>
+      <a class="button secondary" href="{{ url_for('web.home', _anchor='students') }}">Отмена</a>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

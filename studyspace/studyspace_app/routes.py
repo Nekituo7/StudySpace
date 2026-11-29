@@ -12,10 +12,11 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import get_db, query, student_event, write
 from .security import auth, digest, login_buckets, login_user, reserve_login_attempt
-from .uploads import AUDIO, IMAGES, MIMES, save
-from .validation import credentials, day, lesson_time, text, valid_password
+from .uploads import AUDIO, DOCUMENTS, MAX_FILES, MIMES, attachment_keys, save, save_attachments, uploaded_files
+from .validation import account_identity, credentials, day, lesson_time, text, valid_password
 
 bp = Blueprint("web", __name__)
+UPLOAD_NAME = re.compile(r"(?:[0-9a-f]{36}|[0-9a-f]{48})\.[a-z0-9]+")
 
 
 def get_student(sid):
@@ -79,9 +80,8 @@ def login():
 def forgot_password():
     login_name = text("login", 64)
     reserve_login_attempt("reset:" + login_name)
-    student = query("SELECT id FROM users WHERE login=? AND role='student'", (login_name,), one=True)
-    if student:
-        write("INSERT OR IGNORE INTO password_reset_requests(student) VALUES(?)", (student["id"],))
+    write("""INSERT OR IGNORE INTO password_reset_requests(student)
+             SELECT id FROM users WHERE login=? AND role='student'""", (login_name,))
     flash("Если аккаунт ученика найден, преподавателю отправлен запрос на смену пароля. Свяжитесь с ним для получения нового пароля.", "success")
     return redirect(url_for("web.login"))
 
@@ -131,6 +131,68 @@ def teacher_student(sid):
     return dashboard(sid)
 
 
+@bp.route("/student/<int:sid>/edit", methods=["GET", "POST"])
+@auth("teacher")
+def edit_student(sid):
+    student = get_student(sid)
+    if request.method == "POST":
+        name, login = account_identity()
+        try:
+            with get_db() as connection:
+                updated = connection.execute(
+                    "UPDATE users SET name=?,login=? WHERE id=? AND role='student'", (name, login, sid)
+                ).rowcount
+                if not updated:
+                    abort(404)
+        except sqlite3.IntegrityError:
+            flash("Этот логин уже занят. Выберите другой.", "error")
+            return render_template("edit_student.html", s={"id": sid, "name": name, "login": login}), 400
+        flash("Данные ученика обновлены.", "success")
+        return redirect(url_for("web.home", _anchor="students"))
+    return render_template("edit_student.html", s=student)
+
+
+@bp.route("/student/<int:sid>/delete", methods=["GET", "POST"])
+@auth("teacher")
+def delete_student(sid):
+    student = get_student(sid)
+    if request.method == "GET":
+        return render_template("edit_student.html", s=student, deleting=True)
+
+    with get_db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        get_student(sid)
+        files = query("""SELECT attachment AS name FROM homework WHERE student=?
+                         UNION SELECT attachment FROM submissions WHERE student=?
+                         UNION SELECT audio FROM submissions WHERE student=?""", (sid, sid, sid))
+        for table in ("lessons", "homework", "submissions", "tests", "results", "password_reset_requests", "student_events"):
+            connection.execute(f"DELETE FROM {table} WHERE student=?", (sid,))
+        for table in ("auth_sessions", "dismissed_notifications"):
+            connection.execute(f"DELETE FROM {table} WHERE user_id=?", (sid,))
+        # Keep the ID reserved so stale links cannot target a future student.
+        connection.execute("UPDATE users SET name=NULL,login=NULL,password=NULL,role='deleted' WHERE id=?", (sid,))
+        unused = []
+        for name in {name for row in files for name in attachment_keys(row["name"])}:
+            if not UPLOAD_NAME.fullmatch(name or ""):
+                continue
+            referenced = query(
+                """SELECT 1 FROM homework WHERE instr(' ' || attachment || ' ', ' ' || ? || ' ')
+                   UNION ALL SELECT 1 FROM submissions WHERE instr(' ' || attachment || ' ', ' ' || ? || ' ') OR audio=?
+                   UNION ALL SELECT 1 FROM materials WHERE instr(' ' || attachment || ' ', ' ' || ? || ' ') LIMIT 1""",
+                (name, name, name, name), one=True,
+            )
+            if not referenced:
+                unused.append(name)
+                connection.execute("DELETE FROM attachment_names WHERE name=?", (name,))
+    for name in unused:
+        try:
+            (current_app.config["DATA_DIR"] / "uploads" / name).unlink(missing_ok=True)
+        except OSError:
+            current_app.logger.exception("Could not remove an unreferenced student upload")
+    flash("Ученик удалён.", "success")
+    return redirect(url_for("web.home", _anchor="students"))
+
+
 def dashboard(sid):
     student = get_student(sid)
     homework = query("SELECT * FROM homework WHERE student=? ORDER BY id DESC", (sid,))
@@ -171,9 +233,12 @@ def add(sid, kind):
         anchor = "schedule"
     elif kind == "homework":
         body, due = text("body", 10000), day("due", required=False)
-        attachment = save("attachment", IMAGES)
+        files = uploaded_files("attachment", MAX_FILES)
         topic = text("topic", 80, required=False)
         with get_db() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            get_student(sid)
+            attachment = " ".join(save_attachments(connection, files))
             item_id = connection.execute("INSERT INTO homework(student,title,body,due,attachment,topic) VALUES(?,?,?,?,?,?)", (sid, title, body, due, attachment, topic)).lastrowid
             student_event(connection, sid, "homework", item_id, title)
         anchor = "homework"
@@ -182,6 +247,8 @@ def add(sid, kind):
         questions = parse_questions()
         topic = text("topic", 80, required=False)
         with get_db() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            get_student(sid)
             item_id = connection.execute("INSERT INTO tests(student,title,questions,topic,due) VALUES(?,?,?,?,?)", (sid, title, json.dumps(questions, ensure_ascii=False), topic, day("due", required=False))).lastrowid
             student_event(connection, sid, "test", item_id, title)
         anchor = "tests"
@@ -196,10 +263,18 @@ def add(sid, kind):
 def edit_deadline(sid, kind, item_id):
     get_student(sid)
     table = {"homework": "homework", "test": "tests"}.get(kind)
-    if table is None or not query(f"SELECT id FROM {table} WHERE id=? AND student=?", (item_id, sid), one=True):
+    if table is None:
         abort(404)
     due = day("due", required=False)
-    write(f"UPDATE {table} SET due=? WHERE id=? AND student=?", (due, item_id, sid))
+    with get_db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        item = query(f"SELECT title,due FROM {table} WHERE id=? AND student=?", (item_id, sid), one=True)
+        if not item:
+            abort(404)
+        if due != (item["due"] or ""):
+            connection.execute(f"UPDATE {table} SET due=? WHERE id=? AND student=?", (due, item_id, sid))
+            detail = f"Новый срок сдачи до {date.fromisoformat(due):%d.%m.%Y}" if due else "Срок сдачи снят."
+            student_event(connection, sid, f"{kind}_edited", item_id, item["title"], detail)
     flash("Срок сдачи обновлён." if due else "Срок сдачи снят.", "success")
     return redirect(url_for("web.teacher_student", sid=sid,
                             _anchor=f"homework-{item_id}" if kind == "homework" else "tests"))
@@ -212,11 +287,20 @@ def submit(hid):
     if not homework:
         abort(404)
     body = text("body", 10000, required=False)
-    attachment, audio = save("attachment", IMAGES), save("audio", AUDIO)
-    if not any((body, attachment, audio)):
+    recordings = uploaded_files("audio", 1)
+    files = uploaded_files("attachment", MAX_FILES - len(recordings))
+    if not any((body, files, recordings)):
         abort(400, "Добавьте текст ответа, файл или голосовое сообщение.")
-    write("INSERT INTO submissions(homework,student,body,attachment,audio) VALUES(?,?,?,?,?)",
-          (hid, g.user["id"], body, attachment, audio))
+    with get_db() as connection:
+        attachment = " ".join(save_attachments(connection, files))
+        audio = save(recordings[0], AUDIO) if recordings else ""
+        submitted = connection.execute(
+            """INSERT INTO submissions(homework,student,body,attachment,audio)
+               SELECT id,student,?,?,? FROM homework WHERE id=? AND student=?""",
+            (body, attachment, audio, hid, g.user["id"]),
+        ).rowcount
+        if not submitted:
+            abort(404)
     flash("Ответ отправлен преподавателю.", "success")
     return redirect(url_for("web.home", _anchor=f"homework-{hid}"))
 
@@ -224,16 +308,18 @@ def submit(hid):
 @bp.post("/grade/<int:submission_id>")
 @auth("teacher")
 def grade(submission_id):
-    submission = query("SELECT * FROM submissions WHERE id=?", (submission_id,), one=True)
-    if not submission:
-        abort(404)
-    grade_value, feedback = text("grade", 32), text("feedback", 5000, required=False)
+    grade_value = request.form.get("grade", "").strip()
+    if grade_value not in {"2", "3", "4", "5"}:
+        abort(400, "Введите целую оценку от 2 до 5.")
+    feedback = text("feedback", 5000, required=False)
     with get_db() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        current = query("SELECT grade,feedback FROM submissions WHERE id=?", (submission_id,), one=True)
+        submission = query("SELECT * FROM submissions WHERE id=?", (submission_id,), one=True)
+        if not submission:
+            abort(404)
         connection.execute("UPDATE submissions SET grade=?,feedback=? WHERE id=?", (grade_value, feedback, submission_id))
         homework = query("SELECT title FROM homework WHERE id=?", (submission["homework"],), one=True)
-        if homework and (current["grade"], current["feedback"] or "") != (grade_value, feedback):
+        if homework and (submission["grade"], submission["feedback"] or "") != (grade_value, feedback):
             detail = f"Оценка: {grade_value}" + (" · Есть комментарий преподавателя" if feedback else "")
             student_event(connection, submission["student"], "review", submission["homework"], homework["title"], detail)
     flash("Оценка и комментарий сохранены.", "success")
@@ -288,22 +374,25 @@ def test_result(result_id):
 @bp.get("/media/<name>")
 @auth()
 def media(name):
-    if not re.fullmatch(r"(?:[0-9a-f]{36}|[0-9a-f]{48})\.[a-z0-9]+", name):
+    if not UPLOAD_NAME.fullmatch(name):
         abort(404)
     args = (name, name, name)
     condition, student_args = ("", ()) if g.user["role"] == "teacher" else (" AND student=?", (g.user["id"],))
-    owned = query(f"SELECT id FROM homework WHERE attachment=?{condition}", (args[0],) + student_args, one=True)
+    contains_file = "instr(' ' || attachment || ' ', ' ' || ? || ' ')"
+    owned = query(f"SELECT id FROM homework WHERE {contains_file}{condition}", (args[0],) + student_args, one=True)
     if not owned:
-        owned = query(f"SELECT id FROM submissions WHERE (attachment=? OR audio=?){condition}", args[1:] + student_args, one=True)
+        owned = query(f"SELECT id FROM submissions WHERE ({contains_file} OR audio=?){condition}", args[1:] + student_args, one=True)
     if not owned and g.user["role"] == "teacher":
-        owned = query("SELECT id FROM materials WHERE attachment=?", (name,), one=True)
+        owned = query(f"SELECT id FROM materials WHERE {contains_file}", (name,), one=True)
     if not owned:
         abort(404)
     ext = Path(name).suffix
     if ext not in MIMES:
         abort(404)
+    original = query("SELECT original FROM attachment_names WHERE name=?", (name,), one=True)
     return send_from_directory(current_app.config["DATA_DIR"] / "uploads", name,
-                               mimetype=MIMES[ext], as_attachment=ext == ".pdf", conditional=True)
+                               mimetype=MIMES[ext], as_attachment=ext in DOCUMENTS, conditional=True,
+                               download_name=(original["original"] or name) if original else name)
 
 
 @bp.route("/account", methods=["GET", "POST"])
@@ -316,11 +405,14 @@ def account():
             abort(400, "Новый пароль должен содержать от 6 до 128 символов, включая английские буквы и цифры.")
         reserve_login_attempt(g.user["login"])
         user = query("SELECT password FROM users WHERE id=?", (g.user["id"],), one=True)
-        if not check_password_hash(user["password"], old_password):
+        if not user["password"] or not check_password_hash(user["password"], old_password):
             flash("Текущий пароль указан неверно.", "error")
             return redirect(url_for("web.account"))
         with get_db() as connection:
-            connection.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(new_password), g.user["id"]))
+            updated = connection.execute("UPDATE users SET password=? WHERE id=? AND role IN ('student','teacher')",
+                                         (generate_password_hash(new_password), g.user["id"])).rowcount
+            if not updated:
+                abort(404)
             connection.execute("DELETE FROM auth_sessions WHERE user_id=?", (g.user["id"],))
             connection.execute("DELETE FROM login_attempts WHERE bucket=?", (login_buckets(g.user["login"])[0],))
         login_user(g.user["id"])
@@ -337,7 +429,10 @@ def reset_student_password(sid):
     if not valid_password(password):
         abort(400, "Пароль должен содержать от 6 до 128 символов, включая английские буквы и цифры.")
     with get_db() as connection:
-        connection.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(password), sid))
+        updated = connection.execute("UPDATE users SET password=? WHERE id=? AND role='student'",
+                                     (generate_password_hash(password), sid)).rowcount
+        if not updated:
+            abort(404)
         connection.execute("DELETE FROM password_reset_requests WHERE student=?", (sid,))
         connection.execute("DELETE FROM auth_sessions WHERE user_id=?", (sid,))
         connection.execute("DELETE FROM login_attempts WHERE bucket=?", (login_buckets(student["login"])[0],))

@@ -1,0 +1,20 @@
+{% from 'macros.html' import csrf, empty with context %}
+{% if items %}
+<form class="notifications-toolbar" data-notification-dismiss method="post" action="{{ url_for('features.notifications') }}">
+  {{ csrf() }}<input type="hidden" name="key" value="all">
+  <button class="button secondary">Отметить всё прочитанным</button>
+</form>
+{% endif %}
+{% for item in items %}
+<article class="panel notification-card">
+  <span class="eyebrow">{{ item.kind }}</span><h2>{{ item.title }}</h2>{% if item.detail %}<p class="muted">{{ item.detail }}</p>{% endif %}
+  <div class="button-row"><a class="button secondary" href="{{ item.url }}">Открыть</a>
+    <form data-notification-dismiss method="post" action="{{ url_for('features.notifications') }}">
+      {{ csrf() }}<input type="hidden" name="key" value="{{ item.key }}">
+      <button class="button secondary">Прочитано</button>
+    </form>
+  </div>
+</article>
+{% else %}
+{{ empty('Всё под контролем','Непрочитанных напоминаний пока нет.','check') }}
+{% endfor %}

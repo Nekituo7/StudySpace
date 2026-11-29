@@ -2,12 +2,12 @@
 import json
 from datetime import date, timedelta
 
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
 from .db import get_db, query, student_event, write
 from .routes import get_student
 from .security import auth
-from .uploads import IMAGES, save
+from .uploads import MAX_FILES, attachment_keys, save_attachments, uploaded_files
 from .validation import day, lesson_time, meeting_url, questions, text
 
 bp = Blueprint("features", __name__)
@@ -25,6 +25,7 @@ def schedule_lessons(sid, title, start, at):
     connection = get_db()
     with connection:
         connection.execute("BEGIN IMMEDIATE")
+        get_student(sid)
         for value in days:
             if connection.execute("SELECT id FROM lessons WHERE day=? AND time=? AND status='scheduled'", (value, at)).fetchone():
                 abort(400, "На выбранное время уже назначено занятие. Вся серия не сохранена.")
@@ -65,8 +66,10 @@ def library():
         title, topic = text("title", 160), text("topic", 80, required=False)
         body = text("body", 10000) if kind == "homework" else ""
         payload = json.dumps(questions(), ensure_ascii=False) if kind == "test" else "[]"
-        attachment = save("attachment", IMAGES) if kind == "homework" else ""
-        write("INSERT INTO materials(kind,title,body,questions,topic,attachment) VALUES(?,?,?,?,?,?)", (kind, title, body, payload, topic, attachment))
+        files = uploaded_files("attachment", MAX_FILES) if kind == "homework" else []
+        with get_db() as connection:
+            attachment = " ".join(save_attachments(connection, files))
+            connection.execute("INSERT INTO materials(kind,title,body,questions,topic,attachment) VALUES(?,?,?,?,?,?)", (kind, title, body, payload, topic, attachment))
         flash("Материал добавлен в библиотеку.", "success")
         return redirect(url_for("features.library", kind=kind))
     term = request.args.get("q", "").strip()[:100]
@@ -108,16 +111,31 @@ def edit_material(item_id, sid=None, kind=None):
             updates["questions"] = json.dumps(questions(), ensure_ascii=False)
         else:
             updates["body"] = text("body", 10000)
-            replacement = save("attachment", IMAGES)
-            if replacement:
-                updates["attachment"] = replacement
-            elif request.form.get("remove_attachment") == "1":
-                updates["attachment"] = ""
-        fields = ", ".join(f"{field}=?" for field in updates)
+            files = uploaded_files("attachment", MAX_FILES)
+            removed = set(request.form.getlist("remove_attachment"))
         with get_db() as connection:
-            updated = connection.execute(f"UPDATE {table} SET {fields} WHERE {scope}", (*updates.values(), *args))
-            if not updated.rowcount:
+            connection.execute("BEGIN IMMEDIATE")
+            current = query(f"SELECT * FROM {table} WHERE {scope}", args, one=True)
+            if not current:
                 abort(404)
+            if kind == "homework" and (files or removed):
+                kept = [key for key in attachment_keys(current["attachment"]) if key not in removed and "1" not in removed]
+                if len(kept) + len(files) > MAX_FILES:
+                    abort(400, "У задания может быть до трёх файлов. Отметьте лишние вложения для удаления.")
+                updates["attachment"] = " ".join(kept + save_attachments(connection, files))
+            if kind == "test" and json.loads(updates["questions"]) == json.loads(current["questions"]):
+                del updates["questions"]
+            changes = {field: value for field, value in updates.items() if value != (current[field] or "")}
+            if changes:
+                fields = ", ".join(f"{field}=?" for field in changes)
+                connection.execute(f"UPDATE {table} SET {fields} WHERE {scope}", (*changes.values(), *args))
+                if sid is not None:
+                    student_event(connection, sid, f"{kind}_edited", item_id, updates["title"])
+                else:
+                    copies = "homework" if kind == "homework" else "tests"
+                    connection.execute(f"UPDATE {copies} SET {fields} WHERE source_material=?", (*changes.values(), item_id))
+                    for copy in query(f"SELECT id,student,title FROM {copies} WHERE source_material=?", (item_id,)):
+                        student_event(connection, copy["student"], f"{kind}_edited", copy["id"], copy["title"])
         flash("Изменения сохранены.", "success")
         return redirect(back)
     question_list = json.loads(item["questions"]) if kind == "test" else []
@@ -227,9 +245,12 @@ def notification_items():
                           "url": url_for("web.teacher_student", sid=row["student"], _anchor="tests"),
                           "kind": "Ученик прошёл тест"})
     else:
-        event_labels = {"homework": "Новое домашнее задание", "test": "Новый тест", "review": "Домашнее задание проверено"}
+        event_labels = {
+            "homework": "Новое домашнее задание", "test": "Новый тест", "review": "Домашнее задание проверено",
+            "homework_edited": "Домашнее задание изменено", "test_edited": "Тест изменён",
+        }
         for row in query("SELECT * FROM student_events WHERE student=? ORDER BY id DESC", (uid,)):
-            link = (url_for("web.test", tid=row["item"]) if row["kind"] == "test"
+            link = (url_for("web.test", tid=row["item"]) if row["kind"] in {"test", "test_edited"}
                     else url_for("web.home", _anchor=f"homework-{row['item']}"))
             items.append({"key": f"student-event:{row['id']}", "title": row["title"], "detail": row["detail"],
                           "url": link, "kind": event_labels[row["kind"]]})
@@ -247,18 +268,43 @@ def notification_items():
     return [item for item in items if item["key"] not in dismissed]
 
 
+@bp.get("/notifications/updates")
+def notification_updates():
+    if not g.user:
+        return jsonify(error="authentication_required"), 401
+    return notification_response(notification_items(), include_list=request.args.get("list") == "1")
+
+
+def notification_response(items, include_list):
+    result = {"count": len(items)}
+    if include_list:
+        g.notification_count = result["count"]
+        result["html"] = render_template("notification_list.html", items=items)
+    return jsonify(result)
+
+
 @bp.route("/notifications", methods=["GET", "POST"])
 @auth()
 def notifications():
-    items = notification_items()
     if request.method == "POST":
         key = request.form.get("key", "")
-        selected = items if key == "all" else [item for item in items if item["key"] == key]
-        if not selected and key != "all":
-            abort(404)
+        uid = g.user["id"]
         with get_db() as connection:
-            connection.executemany("INSERT OR IGNORE INTO dismissed_notifications(user_id,key) VALUES(?,?)", [(g.user["id"], item["key"]) for item in selected])
+            connection.execute("BEGIN IMMEDIATE")
+            if g.user["role"] == "student":
+                get_student(uid)
+            items = notification_items()
+            selected = items if key == "all" else [item for item in items if item["key"] == key]
+            if not selected and key != "all" and not query(
+                "SELECT 1 FROM dismissed_notifications WHERE user_id=? AND key=?", (uid, key), one=True,
+            ):
+                abort(404)
+            connection.executemany("INSERT OR IGNORE INTO dismissed_notifications(user_id,key) VALUES(?,?)", [(uid, item["key"]) for item in selected])
+        if request.accept_mimetypes.best_match(["text/html", "application/json"]) == "application/json":
+            return notification_response(notification_items(), include_list=True)
         return redirect(url_for("features.notifications"))
+    items = notification_items()
+    g.notification_count = len(items)
     return render_template("notifications.html", items=items, page="notifications")
 
 

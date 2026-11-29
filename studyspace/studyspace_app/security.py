@@ -22,8 +22,14 @@ def login_user(user_id):
     session.clear()
     token = secrets.token_urlsafe(32)
     now = int(time.time())
-    write("INSERT INTO auth_sessions(token,user_id,created,touched) VALUES(?,?,?,?)",
-          (digest(token), user_id, now, now))
+    with get_db() as connection:
+        created = connection.execute(
+            """INSERT INTO auth_sessions(token,user_id,created,touched)
+               SELECT ?,id,?,? FROM users WHERE id=? AND role IN ('student','teacher')""",
+            (digest(token), now, now, user_id),
+        ).rowcount
+        if not created:
+            abort(403)
     session.update(auth=token, csrf=secrets.token_hex(32))
     session.permanent = True
 
@@ -78,8 +84,9 @@ def init_app(app):
         if token:
             record = query("SELECT * FROM auth_sessions WHERE token=?", (digest(token),), one=True)
             if record and now - record["touched"] < app.config["SESSION_IDLE_SECONDS"] and now - record["created"] < app.config["SESSION_MAX_SECONDS"]:
-                g.user = query("SELECT id,name,login,role FROM users WHERE id=?", (record["user_id"],), one=True)
-                if g.user:
+                g.user = query("SELECT id,name,login,role FROM users WHERE id=? AND role IN ('student','teacher')",
+                               (record["user_id"],), one=True)
+                if g.user and request.endpoint != "features.notification_updates":
                     write("UPDATE auth_sessions SET touched=? WHERE token=?", (now, digest(token)))
             if not g.user:
                 write("DELETE FROM auth_sessions WHERE token=?", (digest(token),))

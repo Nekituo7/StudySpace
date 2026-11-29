@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from 'macros.html' import csrf with context %}
+{% from 'macros.html' import csrf, attachment_list with context %}
 {% block title %}Редактирование материала{% endblock %}
 {% block topbar %}Редактирование материала{% endblock %}
 {% block content %}
@@ -12,8 +12,8 @@
     {% if sid is not none %}<div class="field"><label for="edit-material-due">Срок сдачи</label><input id="edit-material-due" name="due" type="date" value="{{ item.due or '' }}"></div>{% endif %}
     {% if kind == 'homework' %}
       <div class="field"><label for="edit-material-body">Задание</label><textarea id="edit-material-body" name="body" maxlength="10000" rows="5" required>{{ item.body }}</textarea></div>
-      <div class="field"><label for="edit-material-file">Заменить вложение</label><input id="edit-material-file" name="attachment" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.pdf"><small>До 25 МБ.</small></div>
-      {% if item.attachment %}<p><label><input type="checkbox" name="remove_attachment" value="1"> Убрать текущее вложение, если новый файл не выбран</label></p>{% endif %}
+      {% if item.attachment %}<fieldset class="current-attachments"><legend>Прикреплённые материалы</legend>{{ attachment_list(item.attachment, true) }}</fieldset>{% endif %}
+      <div class="field"><label for="edit-material-file">Добавить файлы (изображения, PDF или Word)</label><input id="edit-material-file" name="attachment" type="file" accept="{{ attachment_accept }}" multiple data-max-files="{{ max_files }}"><small>До {{ max_files }} файлов в задании. Новые файлы — до 25 МБ суммарно.</small></div>
     {% else %}
       <div id="questions" data-edit-questions>
         {% for q in questions %}{% set i=loop.index %}

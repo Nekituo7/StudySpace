@@ -87,6 +87,24 @@ class FeatureTests(unittest.TestCase):
         notices = self.anna.get("/notifications").get_data(as_text=True)
         self.assertIn("Домашнее задание проверено", notices)
         self.assertIn("Оценка: 5 · Есть комментарий преподавателя", notices)
+        self.assertIn("Домашнее задание изменено", notices)
+        self.assertIn("Edited homework", notices)
+        self.assertIn("Тест изменён", notices)
+        self.assertIn("Edited test", notices)
+        self.assertNotIn("Edited test", self.boris.get("/notifications").get_data(as_text=True))
+        self.assertNotIn("Edited homework", self.boris.get("/notifications").get_data(as_text=True))
+
+        self.post(self.anna, "/notifications", key="all")
+        self.assertEqual(self.post(self.teacher, edit_test, title="Edited test", q1="New question",
+                                  o1_0="A", o1_1="B", o1_2="C", o1_3="D", c1="1").status_code, 302)
+        self.assertEqual(self.anna.get("/notifications/updates").json, {"count": 0})
+        deadline = f"/student/{self.anna_id}/test/{tid}/deadline"
+        for _ in range(2):
+            self.assertEqual(self.post(self.teacher, deadline, due="2099-02-03").status_code, 302)
+        updated = self.anna.get("/notifications/updates?list=1").json
+        self.assertEqual(updated["count"], 1)
+        self.assertIn("03.02.2099", updated["html"])
+        self.assertIn(f'href="/test/{tid}"', updated["html"])
 
     def test_lesson_link_and_library_editor(self):
         link = "https://telemost.yandex.ru/j/example"
@@ -153,6 +171,39 @@ class FeatureTests(unittest.TestCase):
         with self.anna.get(f"/media/{material['attachment']}") as response:
             self.assertEqual(response.status_code, 200)
 
+    def test_library_edits_update_linked_copies_and_notify_each_recipient(self):
+        original_test = dict(title="Library test", q1="Original question", o1_0="A", o1_1="B", o1_2="C", o1_3="D", c1="0")
+        self.assertEqual(self.post(self.teacher, "/library", kind="test", **original_test).status_code, 302)
+        self.assertEqual(self.post(self.teacher, "/library", kind="homework", title="Reading", body="Original exercise").status_code, 302)
+        with self.app.app_context():
+            materials = {row["kind"]: row["id"] for row in query("SELECT id,kind FROM materials")}
+        self.add_homework()  # A separate assignment must not be updated.
+        for mid in materials.values():
+            result = self.post(self.teacher, f"/library/{mid}/assign", student=[self.anna_id, self.boris_id], due="2099-01-01")
+            self.assertEqual(result.status_code, 302)
+        with self.app.app_context():
+            anna_test = query("SELECT id FROM tests WHERE student=?", (self.anna_id,), one=True)["id"]
+        attempt = self.post(self.anna, f"/test/{anna_test}", a0="0")
+        for client in (self.anna, self.boris):
+            self.post(client, "/notifications", key="all")
+        for _ in range(2):
+            self.assertEqual(self.post(self.teacher, f"/library/{materials['homework']}/edit",
+                                      title="Updated homework", body="Updated exercise").status_code, 302)
+            changed_test = {**original_test, "q1": "Updated question"}
+            self.assertEqual(self.post(self.teacher, f"/library/{materials['test']}/edit", **changed_test).status_code, 302)
+        for student, client in ((self.anna_id, self.anna), (self.boris_id, self.boris)):
+            with self.app.app_context():
+                tid = query("SELECT id FROM tests WHERE student=?", (student,), one=True)["id"]
+                homework = query("SELECT * FROM homework WHERE student=? AND source_material=?", (student, materials["homework"]), one=True)
+                self.assertEqual((homework["body"], homework["due"]), ("Updated exercise", "2099-01-01"))
+            notices = client.get("/notifications/updates?list=1").json
+            self.assertEqual(notices["count"], 2)
+            self.assertIn(f'href="/#homework-{homework["id"]}"', notices["html"])
+            self.assertIn(f'href="/test/{tid}"', notices["html"])
+            self.assertIn(b"Updated question", client.get(f"/test/{tid}").data)
+        self.assertIn(b"Original question", self.anna.get(attempt.location).data)
+        self.assertIn(b"Read and explain", self.anna.get("/").data)
+
     def test_save_existing_homework_and_test_to_library(self):
         homework = self.add_homework()
         tid = self.add_test()
@@ -199,6 +250,43 @@ class FeatureTests(unittest.TestCase):
         self.post(self.teacher, "/notifications", key="all")
         self.assertNotIn(b"Reading practice", self.teacher.get("/notifications").data)
         self.assertEqual(self.teacher.post("/notifications", data={"key": "all"}).status_code, 400)
+
+    def test_notification_updates_are_private_and_do_not_extend_idle_session(self):
+        path = "/notifications/updates"
+        self.assertEqual(self.app.test_client().get(path).status_code, 401)
+        self.assertEqual(self.anna.get(path).json, {"count": 0})
+        self.add_homework()
+        self.assertEqual(self.anna.get(path).json, {"count": 1})
+        self.assertEqual(self.boris.get(path).json, {"count": 0})
+        with self.app.app_context():
+            touched = int(time.time()) - 30
+            write("UPDATE auth_sessions SET touched=? WHERE user_id=?", (touched, self.anna_id))
+        response = self.anna.get(path, query_string={"list": "1"})
+        self.assertEqual(response.json["count"], 1)
+        self.assertIn("Reading practice", response.json["html"])
+        self.assertIn('action="/notifications"', response.json["html"])
+        self.assertIn(self.token(self.anna), response.json["html"])
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertNotIn("Set-Cookie", response.headers)
+        with self.app.app_context():
+            self.assertEqual(query("SELECT touched FROM auth_sessions WHERE user_id=?", (self.anna_id,), one=True)[0], touched)
+        self.post(self.anna, "/notifications", key="all")
+        self.assertEqual(self.anna.get(path).json, {"count": 0})
+
+    def test_mark_read_returns_updated_list_for_fetch(self):
+        self.add_homework()
+        with self.app.app_context():
+            event = query("SELECT id FROM student_events WHERE student=?", (self.anna_id,), one=True)["id"]
+        path = "/notifications"
+        data = {"csrf": self.token(self.anna), "key": f"student-event:{event}"}
+        headers = {"Accept": "application/json"}
+        self.assertEqual(self.boris.post(path, data={**data, "csrf": self.token(self.boris)}, headers=headers).status_code, 404)
+        self.assertEqual(self.anna.post(path, data={"key": "all"}, headers=headers).status_code, 400)
+        for key in (data["key"], data["key"], "all"):
+            response = self.anna.post(path, data={**data, "key": key}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json["count"], 0)
+            self.assertIn("Непрочитанных напоминаний пока нет.", response.json["html"])
 
     def test_automatic_backups_interval_retention_and_manual_copy(self):
         with self.app.app_context():

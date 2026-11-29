@@ -17,11 +17,16 @@ def valid_password(value):
     return 6 <= len(value) <= 128 and bool(re.search(r"[A-Za-z]", value)) and bool(re.search(r"[0-9]", value))
 
 
-def credentials():
+def account_identity():
     name = text("name", 80)
     login = text("login", 64)
     if not re.fullmatch(r"[A-Za-z0-9_.@+-]{3,64}", login):
         abort(400, "Логин: от 3 до 64 латинских букв, цифры и символы _.@+-.")
+    return name, login
+
+
+def credentials():
+    name, login = account_identity()
     password = request.form.get("password", "")
     if not valid_password(password):
         abort(400, "Пароль должен содержать от 6 до 128 символов, включая английские буквы и цифры.")

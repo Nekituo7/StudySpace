@@ -108,6 +108,32 @@ class ClassroomTests(unittest.TestCase):
         self.assertEqual(normal.status_code, 302)
         self.assertEqual(normal.location, response.headers["X-StudySpace-Location"])
 
+    def test_student_can_edit_graded_answer_and_send_it_back_for_review(self):
+        homework = self.add_homework()
+        attachment = (io.BytesIO(PDF), "answer.pdf")
+        self.post(self.anna, f"/submit/{homework['id']}", body="Original answer", attachment=attachment)
+        with self.app.app_context():
+            answer = query("SELECT * FROM submissions", one=True)
+        sid = answer["id"]
+        path = f"/answer/{sid}/edit"
+        self.post(self.teacher, "/notifications", key="all")
+        self.assertEqual(self.post(self.teacher, f"/grade/{sid}", grade="5", feedback="Good").status_code, 302)
+        self.assertEqual(self.boris.get(path).status_code, 404)
+        self.assertEqual(self.teacher.get(path).status_code, 403)
+        self.assertIn(f'href="{path}"', self.anna.get("/").get_data(as_text=True))
+        page = self.anna.get(path).get_data(as_text=True)
+        self.assertIn("answer.pdf", page)
+        revision = page.split('name="revision" value="')[1].split('"')[0]
+        self.assertEqual(self.post(self.anna, path, body="Original answer", revision=revision).status_code, 302)
+        self.assertIn("Оценка: 5", self.anna.get("/").get_data(as_text=True))
+        self.assertEqual(self.post(self.anna, path, body="Updated answer", revision=revision).status_code, 302)
+        self.assertEqual(self.post(self.anna, path, body="Stale answer", revision=revision).status_code, 400)
+        self.assertEqual(self.post(self.teacher, f"/grade/{sid}", grade="5", revision=revision).status_code, 400)
+        with self.app.app_context():
+            updated = query("SELECT body,attachment,grade,feedback FROM submissions", one=True)
+            self.assertEqual(tuple(updated), ("Updated answer", answer["attachment"], "", ""))
+        self.assertIn("Новый ответ на проверку", self.teacher.get("/notifications").get_data(as_text=True))
+
     def test_complete_learning_workflow(self):
         self.assertEqual(self.teacher.get("/").status_code, 200)
         self.assertEqual(self.anna.get("/").status_code, 200)

@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf, attachment_list with context %}
+{% block title %}Изменить ответ{% endblock %}
+{% block topbar %}Редактирование ответа{% endblock %}
+{% block content %}
+{% set back = url_for('web.home', _anchor='homework-' ~ answer.homework) %}
+<div class="narrow-content">
+  <h1>Изменить ответ</h1>
+  <p class="muted">{{ answer.title }}</p>
+  <form method="post" class="panel" enctype="multipart/form-data">
+    {{ csrf() }}<input type="hidden" name="revision" value="{{ revision }}">
+    {% if answer.grade %}<p class="muted">После изменения ответ снова отправится на проверку. Прежняя оценка и комментарий будут сняты.</p>{% endif %}
+    <div class="field"><label for="edit-answer-body">Ваш ответ</label><textarea id="edit-answer-body" name="body" rows="5" maxlength="10000">{{ answer.body or '' }}</textarea></div>
+    {% if answer.attachment or answer.audio %}
+    <fieldset class="current-attachments">
+      <legend>Прикреплённые файлы</legend>
+      {{ attachment_list(answer.attachment, true) }}
+      {% if answer.audio %}
+      <audio controls preload="none" src="{{ url_for('web.media', name=answer.audio) }}" aria-label="Текущая голосовая запись"></audio>
+      <label class="attachment-remove"><input type="checkbox" name="remove_audio" value="1"> Убрать запись</label>
+      {% endif %}
+    </fieldset>
+    {% endif %}
+    <div class="field"><label for="edit-answer-files">Добавить файлы (изображения, PDF или Word)</label><input id="edit-answer-files" name="attachment" type="file" accept="{{ attachment_accept }}" multiple data-max-files="{{ max_files }}"><small>До {{ max_files }} файлов, включая аудио. Новые файлы — до 25 МБ суммарно.</small></div>
+    <div class="field"><label for="edit-answer-audio">Добавить голосовой ответ</label><input id="edit-answer-audio" name="audio" type="file" accept=".webm,.ogg,.mp3,.m4a,.wav,.mp4,.aac">{% if answer.audio %}<small>Для замены отметьте текущую запись для удаления.</small>{% endif %}</div>
+    <div class="button-row"><button class="button">Сохранить ответ</button><a class="button secondary" href="{{ back }}">Отмена</a></div>
+  </form>
+</div>
+{% endblock %}

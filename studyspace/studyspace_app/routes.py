@@ -213,6 +213,7 @@ def dashboard(sid):
     past = [lesson for lesson in lessons if lesson["day"] < today]
     from .features import topic_statistics
     return render_template("dashboard.html", s=student, teacher=g.user["role"] == "teacher",
+                           answer_revision=answer_revision,
                            topic_stats=topic_statistics(sid),
                            cancelled_lessons=query("SELECT * FROM lessons WHERE student=? AND status='cancelled' ORDER BY day DESC,time", (sid,)),
                            hw=homework, grouped=grouped, results=results, average=average, passed_tests=passed_tests,
@@ -305,6 +306,54 @@ def submit(hid):
     return redirect(url_for("web.home", _anchor=f"homework-{hid}"))
 
 
+def answer_revision(answer):
+    return digest(json.dumps([answer["body"], answer["attachment"], answer["audio"]]))
+
+
+@bp.route("/answer/<int:submission_id>/edit", methods=["GET", "POST"])
+@auth("student")
+def edit_answer(submission_id):
+    uid = g.user["id"]
+    scope = """SELECT s.*,h.title FROM submissions s JOIN homework h ON h.id=s.homework
+               WHERE s.id=? AND s.student=? AND h.student=?"""
+    args = (submission_id, uid, uid)
+    if request.method == "GET":
+        answer = query(scope, args, one=True)
+        if not answer:
+            abort(404)
+        return render_template("edit_answer.html", answer=answer, revision=answer_revision(answer))
+
+    body = text("body", 10000, required=False)
+    recordings = uploaded_files("audio", 1)
+    files = uploaded_files("attachment", MAX_FILES - len(recordings))
+    removed = set(request.form.getlist("remove_attachment"))
+    with get_db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        answer = query(scope, args, one=True)
+        if not answer:
+            abort(404)
+        if request.form.get("revision") != answer_revision(answer):
+            abort(400, "Ответ уже изменился. Откройте форму заново.")
+        kept = [key for key in attachment_keys(answer["attachment"]) if key not in removed]
+        audio = "" if request.form.get("remove_audio") == "1" else (answer["audio"] or "")
+        if audio and recordings:
+            abort(400, "Отметьте текущую запись для удаления, чтобы заменить её.")
+        if len(kept) + len(files) + bool(audio or recordings) > MAX_FILES:
+            abort(400, "Можно прикрепить до трёх файлов, включая голосовую запись.")
+        if not any((body, kept, files, audio, recordings)):
+            abort(400, "Добавьте текст ответа, файл или голосовое сообщение.")
+        attachment = " ".join(kept + save_attachments(connection, files))
+        if recordings:
+            audio = save(recordings[0], AUDIO)
+        changed = (body, attachment, audio) != tuple(answer[field] or "" for field in ("body", "attachment", "audio"))
+        if changed:
+            connection.execute("UPDATE submissions SET body=?,attachment=?,audio=?,grade='',feedback='' WHERE id=?",
+                               (body, attachment, audio, submission_id))
+            connection.execute("DELETE FROM dismissed_notifications WHERE key=?", (f"answer:{submission_id}",))
+    flash("Ответ обновлён и отправлен на проверку." if changed else "Ответ сохранён.", "success")
+    return redirect(url_for("web.home", _anchor=f"homework-{answer['homework']}"))
+
+
 @bp.post("/grade/<int:submission_id>")
 @auth("teacher")
 def grade(submission_id):
@@ -317,6 +366,9 @@ def grade(submission_id):
         submission = query("SELECT * FROM submissions WHERE id=?", (submission_id,), one=True)
         if not submission:
             abort(404)
+        revision = request.form.get("revision")
+        if revision is not None and revision != answer_revision(submission):
+            abort(400, "Ученик изменил ответ. Откройте его заново перед проверкой.")
         connection.execute("UPDATE submissions SET grade=?,feedback=? WHERE id=?", (grade_value, feedback, submission_id))
         homework = query("SELECT title FROM homework WHERE id=?", (submission["homework"],), one=True)
         if homework and (submission["grade"], submission["feedback"] or "") != (grade_value, feedback):

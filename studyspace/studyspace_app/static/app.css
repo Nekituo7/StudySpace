@@ -30,7 +30,7 @@ details{scroll-margin-top:24px}summary{cursor:pointer;list-style:none;display:fl
 /* Shared component palette: native controls always match the selected theme. */
 :root{color-scheme:light;--bg:#f5f6fa;--surface:#fff;--ink:#25263b;--muted:#686c82;--purple:#7055d8;--purple-dark:#5e43c0;--lavender:#efebfc;--line:#e4e6ef;--field:#f8f9fc;--track:#e9e7f3;--green:#27816b}
 html[data-theme="dark"]{color-scheme:dark;--bg:#141721;--surface:#1e2330;--ink:#eef0f7;--muted:#adb6ca;--purple:#ad97fa;--purple-dark:#c2afff;--lavender:#302c47;--line:#343c4e;--field:#191e2a;--track:#34394a;--green:#77cbb0;--shadow:none}
-body,.guest{background:var(--bg);color:var(--ink)}
+html,body,.guest{background:var(--bg);color:var(--ink)}
 .sidebar,.topbar,.panel,.metric-card,.student-card,.auth-layout,.auth-panel,.skip-link{background:var(--surface);color:var(--ink);border-color:var(--line)}
 .hero,.auth-story,.tip-card,.result-hero{background:var(--lavender);color:var(--ink)}
 .hero p,.auth-story>p,.auth-help,.quote-card,.story-bottom,.side-nav a,.account-link,.sidebar-label{color:var(--muted)}

@@ -1,11 +1,10 @@
 "use strict";
 
-const themeButtons = document.querySelectorAll(".theme-toggle");
 let savedTheme;
 try { savedTheme = localStorage.getItem("studyspace-theme"); } catch {}
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  themeButtons.forEach(button => {
+  document.querySelectorAll(".theme-toggle").forEach(button => {
     button.setAttribute("aria-label", theme === "dark" ? "Включить светлую тему" : "Включить тёмную тему");
     button.setAttribute("aria-pressed", String(theme === "dark"));
   });
@@ -15,30 +14,23 @@ setTheme(savedTheme || (systemTheme.matches ? "dark" : "light"));
 systemTheme.addEventListener("change", event => {
   if (!savedTheme) setTheme(event.matches ? "dark" : "light");
 });
-themeButtons.forEach(button => button.addEventListener("click", () => {
+document.addEventListener("click", event => {
+  if (!event.target.closest(".theme-toggle")) return;
   savedTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   setTheme(savedTheme);
   try { localStorage.setItem("studyspace-theme", savedTheme); } catch {}
-}));
-const menu = document.querySelector(".menu-toggle");
-const backdrop = document.querySelector(".menu-backdrop");
+});
 function closeMenu() {
+  const menu = document.querySelector(".menu-toggle");
+  const backdrop = document.querySelector(".menu-backdrop");
   menu?.setAttribute("aria-expanded", "false");
   document.querySelector(".sidebar")?.classList.remove("menu-open");
   document.body.classList.remove("menu-is-open");
   if (document.querySelector(".app-shell")) document.querySelector(".app-shell").inert = false;
   if (backdrop) backdrop.hidden = true;
 }
-menu?.addEventListener("click", () => {
-  if (menu.getAttribute("aria-expanded") === "true") return closeMenu();
-  menu.setAttribute("aria-expanded", "true");
-  document.querySelector(".sidebar").classList.add("menu-open");
-  document.body.classList.add("menu-is-open");
-  backdrop.hidden = false;
-  document.querySelector(".app-shell").inert = true;
-});
-backdrop?.addEventListener("click", closeMenu);
 document.addEventListener("keydown", event => {
+  const menu = document.querySelector(".menu-toggle");
   if (event.key === "Tab" && menu?.getAttribute("aria-expanded") === "true") {
     const controls = [...document.querySelectorAll(".sidebar a, .sidebar button")].filter(el => el.getClientRects().length);
     const first = controls[0], last = controls.at(-1);
@@ -50,14 +42,6 @@ document.addEventListener("keydown", event => {
   }
 });
 matchMedia("(min-width: 781px)").addEventListener("change", closeMenu);
-const recovery = document.getElementById("recovery-dialog");
-document.getElementById("open-recovery")?.addEventListener("click", () => {
-  recovery.showModal();
-  const login = document.getElementById("login").value;
-  if (login) document.getElementById("reset-login").value = login;
-});
-document.getElementById("close-recovery")?.addEventListener("click", () => recovery.close());
-
 function anchorTarget() {
   try { return document.getElementById(decodeURIComponent(location.hash.slice(1))); }
   catch { return null; }
@@ -112,6 +96,26 @@ function revealAnchor() {
 function initializePage() {
   const lifetime = new AbortController();
   const { signal } = lifetime;
+  setTheme(document.documentElement.dataset.theme);
+  const menu = document.querySelector(".menu-toggle");
+  const backdrop = document.querySelector(".menu-backdrop");
+  menu?.addEventListener("click", () => {
+    if (menu.getAttribute("aria-expanded") === "true") return closeMenu();
+    menu.setAttribute("aria-expanded", "true");
+    document.querySelector(".sidebar").classList.add("menu-open");
+    document.body.classList.add("menu-is-open");
+    backdrop.hidden = false;
+    document.querySelector(".app-shell").inert = true;
+  });
+  backdrop?.addEventListener("click", closeMenu);
+  const recovery = document.getElementById("recovery-dialog");
+  document.getElementById("open-recovery")?.addEventListener("click", () => {
+    recovery.showModal();
+    const login = document.getElementById("login").value;
+    if (login) document.getElementById("reset-login").value = login;
+  });
+  document.getElementById("close-recovery")?.addEventListener("click", () => recovery.close());
+
   // All dynamic strings below are application constants; user content stays in Jinja.
   document.querySelectorAll(".password-toggle").forEach(button => {
     button.addEventListener("click", () => {
@@ -383,7 +387,7 @@ function initializePage() {
 
   document.getElementById("go-back")?.addEventListener("click", () => {
     if (history.length > 1) history.back();
-    else location.assign("/");
+    else document.querySelector(".error-page a[href]")?.click();
   });
 
   document.querySelectorAll(".student-picker").forEach(picker => {
@@ -429,34 +433,10 @@ function validateUploadSizes(form) {
   inputs.forEach(input => input.setCustomValidity(message));
   return !message;
 }
-document.addEventListener("submit", event => {
-  if (event.defaultPrevented) return;
-  const form = event.target;
-  if (form.hasAttribute("aria-busy") || !validateUploadSizes(form)
-      || (form.dataset.confirm && !window.confirm(form.dataset.confirm))) {
-    event.preventDefault();
-    return;
-  }
-  form.setAttribute("aria-busy", "true");
-  form.querySelectorAll('button:not([type="button"]):enabled').forEach(button => {
-    button.disabled = true;
-    button.dataset.submitting = "";
-  });
-});
 
-window.addEventListener("pageshow", () => {
-  document.querySelectorAll('form[aria-busy="true"]').forEach(form => {
-    form.removeAttribute("aria-busy");
-    form.querySelectorAll("button[data-submitting]").forEach(button => {
-      button.disabled = false;
-      delete button.dataset.submitting;
-    });
-  });
-});
-
-if (document.querySelector("[data-notification-updates]")) {
+{
   const appliedMarkup = new WeakMap();
-  let pending = false, expired = false, dismissalPending = false, revision = 0;
+  let pending = false, expiredBadge, dismissalPending = false, revision = 0;
 
   function showNotifications(badge, list, { count, html }) {
     if (badge && badge.textContent !== String(count)) badge.textContent = count;
@@ -467,9 +447,9 @@ if (document.querySelector("[data-notification-updates]")) {
   }
 
   async function updateNotifications() {
-    if (pending || expired || dismissalPending || document.hidden) return;
+    if (pending || dismissalPending || document.hidden) return;
     const notificationBadge = document.querySelector("[data-notification-updates]");
-    if (!notificationBadge) return;
+    if (!notificationBadge || notificationBadge === expiredBadge) return;
     const list = document.getElementById("notification-list");
     const url = new URL(notificationBadge.dataset.notificationUpdates, location.href);
     if (list) url.searchParams.set("list", "1");
@@ -480,8 +460,7 @@ if (document.querySelector("[data-notification-updates]")) {
     try {
       const response = await fetch(url, { signal: controller.signal });
       if (response.status === 401) {
-        expired = true;
-        clearInterval(interval);
+        expiredBadge = notificationBadge;
         return;
       }
       if (!response.ok) return;
@@ -548,7 +527,7 @@ if (document.querySelector("[data-notification-updates]")) {
     }
   }, { capture: true });
 
-  const interval = setInterval(updateNotifications, 30000);
+  setInterval(updateNotifications, 30000);
   document.addEventListener("visibilitychange", updateNotifications);
   window.addEventListener("online", updateNotifications);
 }
@@ -556,104 +535,153 @@ if (document.querySelector("[data-notification-updates]")) {
 let disposePage = initializePage();
 revealAnchor();
 
-const shell = document.querySelector(".app-shell");
-if (shell) {
-  const pageKey = url => url.pathname + url.search;
-  let currentPage = pageKey(location);
-  let navigation;
+const shell = document.getElementById("page-shell");
+let renderedUrl = new URL(location.href);
+let navigation;
 
-  function showSection() {
-    revealAnchor();
-    const target = anchorTarget();
-    if (target && target.matches("details, article")) target.scrollIntoView({ behavior: "instant" });
-    else window.scrollTo({ top: 0, behavior: "instant" });
+function pageKey(url) {
+  return url.pathname + url.search;
+}
+
+function showSection() {
+  revealAnchor();
+  const target = anchorTarget();
+  if (target?.matches("details, article")) target.scrollIntoView({ behavior: "instant" });
+  else window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function pageError(container, message) {
+  container.querySelector("[data-navigation-error]")?.remove();
+  const notice = document.createElement("p");
+  notice.className = "notice error";
+  notice.dataset.navigationError = "";
+  notice.setAttribute("role", "alert");
+  notice.tabIndex = -1;
+  container.prepend(notice);
+  notice.textContent = message;
+  notice.focus();
+}
+
+async function fetchPage(url, body, signal) {
+  for (let redirects = 0; redirects < 8; redirects++) {
+    if (url.origin !== location.origin) throw new Error("Unexpected destination");
+    const response = await fetch(url, {
+      method: body ? "POST" : "GET", body, signal,
+      headers: { "X-StudySpace-Navigation": "1", Accept: "text/html" },
+    });
+    const next = response.headers.get("X-StudySpace-Location");
+    if (next && response.status === 204) {
+      url = new URL(next, url);
+      body = undefined;
+      continue;
+    }
+    if (response.redirected) url = new URL(response.url);
+    if (url.origin !== location.origin || !response.headers.get("Content-Type")?.includes("text/html")) {
+      throw new Error("Unexpected page response");
+    }
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    return { page, url, ok: response.ok };
   }
+  throw new Error("Too many redirects");
+}
 
-  async function openPage(url, push) {
-    navigation?.abort();
-    const main = shell.querySelector("#main");
-    if (pageKey(url) === currentPage) {
-      main.removeAttribute("aria-busy");
-      showSection();
+async function openPage(url, { body, form, historyChange = false } = {}) {
+  navigation?.abort();
+  const controller = new AbortController();
+  navigation = controller;
+  const timeout = setTimeout(() => controller.abort("timeout"), body ? 120000 : 15000);
+  const busy = form || shell;
+  const buttons = [...(form?.querySelectorAll('button:not([type="button"]):enabled') || [])];
+  busy.setAttribute("aria-busy", "true");
+  buttons.forEach(button => { button.disabled = true; });
+  busy.querySelector("[data-navigation-error]")?.remove();
+
+  try {
+    const result = await fetchPage(url, body, controller.signal);
+    if (controller.signal.aborted) throw new Error("Navigation cancelled");
+    const next = result.page.getElementById("page-shell");
+    if (!next) throw new Error("Page unavailable");
+    const error = result.page.querySelector(".error-page p")?.textContent;
+    if (form && !result.ok && error) {
+      pageError(form, error);
       return;
     }
-
-    const controller = new AbortController();
-    navigation = controller;
-    const timeout = setTimeout(() => controller.abort("timeout"), 12000);
-    main.setAttribute("aria-busy", "true");
-    main.querySelector("[data-navigation-error]")?.remove();
-    try {
-      const response = await fetch(url, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      if (!response.ok || response.redirected) {
-        location.assign(url);
-        return;
-      }
-      const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      if (controller.signal.aborted) return;
-      const nextMain = page.querySelector(".app-shell > #main");
-      const nextTopbar = page.querySelector(".app-shell > .topbar");
-      const nextNav = page.querySelector(".side-nav");
-      if (!nextMain || !nextTopbar || !nextNav) {
-        location.assign(url);
-        return;
-      }
-      if (push) history.pushState(null, "", url);
-      currentPage = pageKey(url);
-      disposePage();
-      shell.querySelector(".topbar").replaceWith(nextTopbar);
-      document.querySelector(".side-nav").replaceWith(nextNav);
-      document.querySelector(".account-link")?.classList.toggle("active", !!page.querySelector(".account-link.active"));
-      main.replaceWith(nextMain);
-      document.title = page.title;
-      nextMain.tabIndex = -1;
-      nextMain.focus({ preventScroll: true });
-      disposePage = initializePage();
-      showSection();
-    } catch {
-      if (controller.signal.aborted && controller.signal.reason !== "timeout") return;
-      if (!push) {
-        location.reload();
-        return;
-      }
-      const notice = document.createElement("p");
-      notice.className = "notice error";
-      notice.dataset.navigationError = "";
-      notice.setAttribute("role", "alert");
-      notice.textContent = "Не удалось открыть раздел. Попробуйте ещё раз.";
-      main.prepend(notice);
-    } finally {
-      clearTimeout(timeout);
-      if (navigation === controller) main.removeAttribute("aria-busy");
+    if (result.url.href !== location.href) {
+      if (historyChange) history.replaceState(null, "", result.url);
+      else history.pushState(null, "", result.url);
     }
+    renderedUrl = result.url;
+    closeMenu();
+    disposePage();
+    shell.replaceChildren(...next.childNodes);
+    document.body.classList.toggle("guest", result.page.body.classList.contains("guest"));
+    document.title = result.page.title;
+    disposePage = initializePage();
+    const main = shell.querySelector("#main");
+    main.tabIndex = -1;
+    main.focus({ preventScroll: true });
+    showSection();
+  } catch {
+    if (controller.signal.aborted && controller.signal.reason !== "timeout") return;
+    if (historyChange) history.replaceState(null, "", renderedUrl);
+    pageError(form || shell.querySelector("#main"), form
+      ? "Не удалось получить ответ. Проверьте результат перед повторной отправкой."
+      : "Не удалось открыть страницу. Попробуйте ещё раз.");
+  } finally {
+    clearTimeout(timeout);
+    if (busy !== shell || navigation === controller) busy.removeAttribute("aria-busy");
+    buttons.forEach(button => { button.disabled = false; });
   }
-
-  document.addEventListener("click", event => {
-    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const link = event.target.closest("a[href]");
-    if (!link || link.target || link.hasAttribute("download")) return;
-    const url = new URL(link.href);
-    if (url.origin !== location.origin) return;
-    const isTab = link.matches(".side-nav a, .sidebar .brand, .account-link, .library-tabs a, .section-tabs a");
-    if (isTab) closeMenu();
-    if (isTab && pageKey(url) !== currentPage) {
-      event.preventDefault();
-      openPage(url, true);
-    } else if (url.href === location.href && (isTab || url.hash)) {
-      if (isTab) event.preventDefault();
-      navigation?.abort();
-      shell.querySelector("#main").removeAttribute("aria-busy");
-      showSection();
-    }
-  });
-
-  window.addEventListener("popstate", () => openPage(new URL(location.href), false));
-  window.addEventListener("hashchange", () => {
-    if (pageKey(location) === currentPage) {
-      navigation?.abort();
-      shell.querySelector("#main").removeAttribute("aria-busy");
-      showSection();
-    }
-  });
 }
+
+document.addEventListener("click", event => {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest("a[href]");
+  if (!link || link.target || link.hasAttribute("download")) return;
+  const url = new URL(link.href);
+  if (url.origin !== location.origin) return;
+  event.preventDefault();
+  if (link.classList.contains("skip-link")) {
+    const main = shell.querySelector("#main");
+    main.tabIndex = -1;
+    main.focus();
+    return;
+  }
+  closeMenu();
+  if (pageKey(url) !== pageKey(renderedUrl)) {
+    openPage(url);
+    return;
+  }
+  navigation?.abort();
+  shell.removeAttribute("aria-busy");
+  if (url.href !== location.href) history.pushState(null, "", url);
+  renderedUrl = url;
+  showSection();
+});
+
+document.addEventListener("submit", event => {
+  if (event.defaultPrevented) return;
+  const form = event.target;
+  const submitter = event.submitter;
+  const url = new URL(submitter?.getAttribute("formaction") ?? form.action, location.href);
+  const method = (submitter?.getAttribute("formmethod") || form.method).toLowerCase();
+  if (url.origin !== location.origin || form.target || (method !== "post" && method !== "get")) return;
+  event.preventDefault();
+  if (form.hasAttribute("aria-busy") || !validateUploadSizes(form)
+      || (form.dataset.confirm && !window.confirm(form.dataset.confirm))) return;
+  const data = new FormData(form, submitter || undefined);
+  if (method === "get") url.search = new URLSearchParams(data).toString();
+  openPage(url, { form, body: method === "post" ? data : undefined });
+});
+
+window.addEventListener("popstate", () => {
+  const url = new URL(location.href);
+  if (pageKey(url) !== pageKey(renderedUrl)) {
+    openPage(url, { historyChange: true });
+    return;
+  }
+  navigation?.abort();
+  shell.removeAttribute("aria-busy");
+  renderedUrl = url;
+  showSection();
+});

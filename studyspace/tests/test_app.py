@@ -96,6 +96,18 @@ class ClassroomTests(unittest.TestCase):
         with self.app.app_context():
             return query("SELECT id FROM tests", one=True)["id"]
 
+    def test_in_page_navigation_preserves_redirect_hash_and_normal_redirects(self):
+        homework = self.add_homework()
+        path = f"/student/{self.anna_id}/homework/{homework['id']}/deadline"
+        data = {"csrf": self.token(self.teacher), "due": "2099-01-01"}
+        response = self.teacher.post(path, data=data, headers={"X-StudySpace-Navigation": "1"})
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.headers["X-StudySpace-Location"], f"/student/{self.anna_id}#homework-{homework['id']}")
+        self.assertNotIn("Location", response.headers)
+        normal = self.teacher.post(path, data=data)
+        self.assertEqual(normal.status_code, 302)
+        self.assertEqual(normal.location, response.headers["X-StudySpace-Location"])
+
     def test_complete_learning_workflow(self):
         self.assertEqual(self.teacher.get("/").status_code, 200)
         self.assertEqual(self.anna.get("/").status_code, 200)

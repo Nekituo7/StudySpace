@@ -4,7 +4,7 @@ import secrets
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, render_template
+from flask import Flask, render_template, request
 from werkzeug.exceptions import HTTPException, SecurityError
 
 
@@ -104,4 +104,13 @@ def create_app(config=None):
     def server_error(error):
         return render_template("error.html", code=500,
                                message="Не удалось сохранить изменения. Попробуйте позже."), 500
+
+    @app.after_request
+    def in_page_redirect(response):
+        if request.headers.get("X-StudySpace-Navigation") == "1" and response.status_code in {302, 303} and response.location:
+            response.headers["X-StudySpace-Location"] = response.location
+            del response.headers["Location"]
+            response.status_code = 204
+            response.set_data(b"")
+        return response
     return app
